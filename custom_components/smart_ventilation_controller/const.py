@@ -58,6 +58,9 @@ DEFAULT_OPTIONS = {
     CONF_POWER_SOURCE: POWER_GRID,
 }
 
+# Sensor „Feuchte an der Wand“, nur mit Wandsensor
+WALL_HUMIDITY = "wall_humidity"
+
 # Schwellwerte, im Dashboard über Number-Entitäten verstellbar
 NUM_BUFFER_ON = "buffer_on"
 NUM_BUFFER_OFF = "buffer_off"

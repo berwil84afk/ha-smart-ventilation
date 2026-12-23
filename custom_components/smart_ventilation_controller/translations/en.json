@@ -150,6 +150,9 @@
       "dew_point_outdoor": {
         "name": "Dew point outdoor"
       },
+      "wall_humidity": {
+        "name": "Humidity at the wall"
+      },
       "pause_until": {
         "name": "Pause until"
       },

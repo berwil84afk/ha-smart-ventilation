@@ -14,6 +14,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
+    PERCENTAGE,
     UnitOfTemperature,
     UnitOfTime,
 )
@@ -21,7 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 
-from .const import UNIT_ABSOLUTE_HUMIDITY
+from .const import UNIT_ABSOLUTE_HUMIDITY, WALL_HUMIDITY
 from .controller import SmartVentilationConfigEntry, SmartVentilationController
 from .entity import SmartVentilationEntity
 
@@ -90,6 +91,20 @@ SENSORS: tuple[SmartVentilationSensorDescription, ...] = (
     ),
 )
 
+# Nur mit Wandsensor: ohne gemessene Wandtemperatur wäre der Wert eine trügerische Schätzung
+WALL_SENSORS: tuple[SmartVentilationSensorDescription, ...] = (
+    SmartVentilationSensorDescription(
+        key=WALL_HUMIDITY,
+        translation_key=WALL_HUMIDITY,
+        icon="mdi:wall",
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=_reading("wall_rh"),
+    ),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -97,7 +112,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     controller = entry.runtime_data
-    async_add_entities(SmartVentilationSensor(controller, description) for description in SENSORS)
+    descriptions = SENSORS + (WALL_SENSORS if controller.has_wall_sensor else ())
+    async_add_entities(
+        SmartVentilationSensor(controller, description) for description in descriptions
+    )
 
 
 # Kartendaten ändern sich jede Minute; nur der Status-Code kommt in den Verlauf

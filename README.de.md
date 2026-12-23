@@ -73,7 +73,7 @@ Genau diese Rechnung übernimmt der Smart ventilation controller, rund um die Uh
 - Einen **Temperatur-** und einen **Feuchtesensor im Raum**
 - Einen **Temperatur-** und einen **Feuchtesensor außen** (z. B. Wetterstation)
 - Mindestens einen schaltbaren **Lüfter**: `switch`, `fan`, `light` oder `input_boolean` (z. B. ein Rohrlüfter an einer smarten Steckdose); weitere Lüfter sind optional
-- Optional: einen Sensor für die **Wandtemperatur**, für einen genaueren Kondensationsschutz
+- Optional: einen Sensor für die **Wandtemperatur**, für einen genaueren Kondensationsschutz und die Feuchte an der Wand
 - Bei Batteriebetrieb: einen Sensor mit dem **Ladezustand** in %
 
 ## Installation
@@ -151,6 +151,7 @@ Die Namen der Entitäten folgen der Sprache von Home Assistant (Deutsch oder Eng
 | `sensor.keller_feuchtedifferenz` | Innen minus außen (g/m³) |
 | `sensor.keller_taupunkt_innen` | Taupunkt im Raum (°C) |
 | `sensor.keller_taupunkt_aussen` | Taupunkt außen (°C) |
+| `sensor.keller_feuchte_an_der_wand` | Nur mit Wandsensor: relative Feuchte direkt an der Wand (%), siehe [unten](#feuchte-an-der-wand) |
 | `sensor.keller_laufzeit` | Aktuelle Laufzeit des Lüfters (min); bei mehreren Lüftern seit dem ersten Einschalten |
 | `sensor.keller_pause_bis` | Ende der Zwangspause |
 | `binary_sensor.keller_luften_sinnvoll` | An, wenn alle Bedingungen zum Lüften erfüllt sind |
@@ -165,6 +166,16 @@ Die Namen der Entitäten folgen der Sprache von Home Assistant (Deutsch oder Eng
 Schwellwerte, Automatik-Status und eine laufende Pause bleiben über Neustarts erhalten.
 
 Auch Statustexte und Benachrichtigungen folgen der Sprache von Home Assistant: Deutsch bei deutscher Installation, sonst Englisch. Das Attribut `code` des Status-Sensors ist sprachunabhängig.
+
+### Feuchte an der Wand
+
+An einer kalten Wand kühlt die Raumluft ab, deshalb ist die relative Feuchte dort höher als mitten im Raum. Beispiel: 20 °C und 57 % im Raum ergeben an einer 14 °C kalten Wand rund 83 %. Mit einem Wandtemperatur-Sensor berechnet die Integration diesen Wert aus den gemessenen Temperaturen.
+
+- **Dauerhaft über etwa 80 %** ist ein Warnzeichen: An der Wand kann Schimmel wachsen.
+- **Niedrigere Werte schließen Schimmel nicht aus.** Der Wert gilt nur für die Stelle, an der der Sensor sitzt. Ecken und Wände hinter Möbeln können kälter sein.
+- Den Sensor direkt auf der Wandoberfläche anbringen, möglichst an der kältesten Stelle.
+
+Der Wert dient nur zur Information und steuert den Lüfter nicht. Ohne Wandsensor gibt es ihn bewusst nicht, weil eine Schätzung falsche Sicherheit vermitteln könnte.
 
 ## So entscheidet die Steuerung
 

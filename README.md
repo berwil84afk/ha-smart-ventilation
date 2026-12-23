@@ -73,7 +73,7 @@ The Smart ventilation controller does exactly this calculation around the clock 
 - A **temperature** and a **humidity sensor indoors**
 - A **temperature** and a **humidity sensor outdoors** (e.g. a weather station)
 - At least one switchable **fan**: `switch`, `fan`, `light` or `input_boolean` (e.g. an inline duct fan on a smart plug); more fans are optional
-- Optional: a **wall temperature** sensor for more accurate condensation protection
+- Optional: a **wall temperature** sensor for more accurate condensation protection and the humidity at the wall
 - For battery operation: a **battery level** sensor in %
 
 ## Installation
@@ -151,6 +151,7 @@ Entity names follow the Home Assistant language (English or German). Example for
 | `sensor.basement_humidity_difference` | Indoor minus outdoor (g/m³) |
 | `sensor.basement_dew_point_indoor` | Indoor dew point (°C) |
 | `sensor.basement_dew_point_outdoor` | Outdoor dew point (°C) |
+| `sensor.basement_humidity_at_the_wall` | Only with a wall sensor: relative humidity directly at the wall (%), see [below](#humidity-at-the-wall) |
 | `sensor.basement_runtime` | Current fan runtime (min); with several fans, since the first one turned on |
 | `sensor.basement_pause_until` | End of the forced pause |
 | `binary_sensor.basement_ventilation_useful` | On when all conditions for ventilating are met |
@@ -165,6 +166,16 @@ Entity names follow the Home Assistant language (English or German). Example for
 Thresholds, automatic mode and a running pause are kept across restarts.
 
 Status texts and notification messages follow the Home Assistant language as well: German for German installations, English for all others. The `code` attribute of the status sensor is language-independent.
+
+### Humidity at the wall
+
+Room air cools down at a cold wall, so its relative humidity is higher there than in the middle of the room. Example: 20 °C and 57 % in the room give about 83 % at a wall of 14 °C. With a wall temperature sensor, the integration calculates this value from the measured temperatures.
+
+- **Permanently above about 80 %** is a warning sign: mold can grow on the wall.
+- **Lower values do not rule out mold.** The value only applies to the spot where the sensor is mounted. Corners and walls behind furniture can be colder.
+- Mount the sensor directly on the wall surface, at the coldest spot if possible.
+
+The value is for information only and does not control the fan. Without a wall sensor it is deliberately not offered, because an estimate could give a false sense of security.
 
 ## How it decides
 

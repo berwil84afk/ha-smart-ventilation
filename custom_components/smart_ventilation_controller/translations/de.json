@@ -150,6 +150,9 @@
       "dew_point_outdoor": {
         "name": "Taupunkt außen"
       },
+      "wall_humidity": {
+        "name": "Feuchte an der Wand"
+      },
       "pause_until": {
         "name": "Pause bis"
       },

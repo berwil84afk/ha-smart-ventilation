@@ -12,7 +12,7 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import DOMAIN, NUM_MIN_BATTERY
+from .const import DOMAIN, NUM_MIN_BATTERY, WALL_HUMIDITY
 from .controller import SmartVentilationConfigEntry, SmartVentilationController
 
 PLATFORMS = [
@@ -25,6 +25,8 @@ PLATFORMS = [
 
 # Entitäten, die es nur bei Batteriebetrieb gibt
 BATTERY_ENTITIES = [(Platform.NUMBER, NUM_MIN_BATTERY), (Platform.BINARY_SENSOR, "battery_low")]
+# Entitäten, die es nur mit Wandsensor gibt
+WALL_ENTITIES = [(Platform.SENSOR, WALL_HUMIDITY)]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -49,7 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartVentilationConfigEn
     entry.runtime_data = controller
 
     if not controller.uses_battery:
-        _remove_battery_entities(hass, entry)
+        _remove_entities(hass, entry, BATTERY_ENTITIES)
+    if not controller.has_wall_sensor:
+        _remove_entities(hass, entry, WALL_ENTITIES)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -63,10 +67,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: SmartVentilationConfigE
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-def _remove_battery_entities(hass: HomeAssistant, entry: SmartVentilationConfigEntry) -> None:
-    """Nach dem Wechsel auf Stromnetz verwaiste Batterie-Entitäten aus der Registry entfernen."""
+def _remove_entities(
+    hass: HomeAssistant,
+    entry: SmartVentilationConfigEntry,
+    entities: list[tuple[Platform, str]],
+) -> None:
+    """Verwaiste Entitäten entfernen, z. B. nach dem Wechsel auf Stromnetz oder ohne Wandsensor."""
     registry = er.async_get(hass)
-    for platform, key in BATTERY_ENTITIES:
+    for platform, key in entities:
         if entity_id := registry.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}"):
             registry.async_remove(entity_id)
 

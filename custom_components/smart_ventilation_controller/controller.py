@@ -32,7 +32,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .calc import absolute_humidity, dew_point
+from .calc import absolute_humidity, dew_point, surface_humidity
 from .texts import get_texts
 from .const import (
     CONF_ADDITIONAL_FANS,
@@ -92,11 +92,14 @@ class Readings:
     ah_outdoor: float | None = None
     dew_point_indoor: float | None = None
     dew_point_outdoor: float | None = None
+    wall_rh: float | None = None  # nur mit gemessener Wandtemperatur
 
     def __post_init__(self) -> None:
         if self.indoor_temp is not None and self.indoor_rh is not None:
             self.ah_indoor = absolute_humidity(self.indoor_temp, self.indoor_rh)
             self.dew_point_indoor = dew_point(self.indoor_temp, self.indoor_rh)
+            if self.wall_temp is not None:
+                self.wall_rh = surface_humidity(self.indoor_temp, self.indoor_rh, self.wall_temp)
         if self.outdoor_temp is not None and self.outdoor_rh is not None:
             self.ah_outdoor = absolute_humidity(self.outdoor_temp, self.outdoor_rh)
             self.dew_point_outdoor = dew_point(self.outdoor_temp, self.outdoor_rh)
@@ -159,6 +162,10 @@ class SmartVentilationController:
     @property
     def uses_battery(self) -> bool:
         return self.config.get(CONF_POWER_SOURCE) == POWER_BATTERY
+
+    @property
+    def has_wall_sensor(self) -> bool:
+        return bool(self.config.get(CONF_WALL_TEMP))
 
     @property
     def fan_entities(self) -> list[str]:
