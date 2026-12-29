@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 import logging
+import math
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -21,6 +22,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -38,6 +40,7 @@ from .const import (
     CONF_ADDITIONAL_FANS,
     CONF_BATTERY_LEVEL,
     CONF_FAN,
+    CONF_HUMIDITY_HYSTERESIS,
     CONF_INDOOR_HUM,
     CONF_INDOOR_TEMP,
     CONF_MAX_RUNTIME,
@@ -78,6 +81,15 @@ type SmartVentilationConfigEntry = ConfigEntry[SmartVentilationController]
 STORAGE_VERSION = 1
 EVAL_INTERVAL = timedelta(minutes=1)
 
+# So lange gilt der letzte Wert eines ausgefallenen Wandsensors; Wände ändern sich langsam
+WALL_HOLD = timedelta(minutes=30)
+# Meldet der Lüfter den neuen Zustand nicht, wird der Befehl erst danach wiederholt
+SWITCH_RETRY = timedelta(seconds=60)
+# Sekunden, die ein Benachrichtigungsdienst höchstens brauchen darf
+NOTIFY_TIMEOUT = 30
+# Temperaturen außerhalb gelten als Messfehler (°C)
+TEMPERATURE_RANGE = (-50.0, 80.0)
+
 
 @dataclass(slots=True)
 class Readings:
@@ -93,8 +105,10 @@ class Readings:
     dew_point_indoor: float | None = None
     dew_point_outdoor: float | None = None
     wall_rh: float | None = None  # nur mit gemessener Wandtemperatur
+    wall_measured: bool = False
 
     def __post_init__(self) -> None:
+        self.wall_measured = self.wall_temp is not None
         if self.indoor_temp is not None and self.indoor_rh is not None:
             self.ah_indoor = absolute_humidity(self.indoor_temp, self.indoor_rh)
             self.dew_point_indoor = dew_point(self.indoor_temp, self.indoor_rh)
@@ -138,11 +152,20 @@ class SmartVentilationController:
         self.entry = entry
         self.config: dict[str, Any] = {**DEFAULT_OPTIONS, **entry.data, **entry.options}
         self.values: dict[str, float] = dict(DEFAULT_VALUES)
-        self.values[NUM_MIN_HUMIDITY_OFF] = self.values[NUM_MIN_HUMIDITY]
+        if not self.config.get(CONF_HUMIDITY_HYSTERESIS):
+            self.values[NUM_MIN_HUMIDITY_OFF] = self.values[NUM_MIN_HUMIDITY]
         self.automatic = True
         self.pause_until: datetime | None = None
         self.readings: Readings | None = None
         self.runtime: timedelta | None = None
+        # Beginn der Laufzeit; übersteht Aussetzer des Lüfters und Neustarts
+        self.running_since: datetime | None = None
+        # Gesendeter, vom Lüfter noch nicht bestätigter Befehl mit Zeitpunkt
+        self._pending: tuple[bool, datetime] | None = None
+        self._last_wall_temp: float | None = None
+        self._wall_seen: datetime | None = None
+        self.wall_missing = False
+        self.wall_expired = False
         self.status = self._t("init")
         self.status_code = "init"
         self.ventilation_useful = False
@@ -182,11 +205,13 @@ class SmartVentilationController:
         for key, value in stored.items():
             if key in self.values:
                 self.values[key] = float(value)
-        if NUM_MIN_HUMIDITY_OFF not in stored:
+        if stored and NUM_MIN_HUMIDITY_OFF not in stored:
             self.values[NUM_MIN_HUMIDITY_OFF] = self.values[NUM_MIN_HUMIDITY]
         self.automatic = data.get("automatic", True)
         if (pause_until := data.get("pause_until")) is not None:
             self.pause_until = dt_util.parse_datetime(pause_until)
+        if (running_since := data.get("running_since")) is not None:
+            self.running_since = dt_util.parse_datetime(running_since)
 
     @callback
     def async_start(self) -> None:
@@ -245,7 +270,6 @@ class SmartVentilationController:
     async def async_restore_defaults(self) -> None:
         """Alle Schwellwerte auf die Standardwerte zurücksetzen."""
         self.values = dict(DEFAULT_VALUES)
-        self.values[NUM_MIN_HUMIDITY_OFF] = self.values[NUM_MIN_HUMIDITY]
         self._save()
         await self.async_evaluate()
 
@@ -274,6 +298,7 @@ class SmartVentilationController:
         async with self._lock:
             now = dt_util.now()
             self.readings = readings = self._read_sensors()
+            self._update_wall(readings, now)
 
             # Alle Lüfter gelten als Gruppe: an, sobald einer läuft; geschaltet
             # werden nur die erreichbaren
@@ -284,11 +309,12 @@ class SmartVentilationController:
                 and state.state in (STATE_ON, STATE_OFF)
             ]
             self._available_fans = [state.entity_id for state in fan_states]
-            running = [state for state in fan_states if state.state == STATE_ON]
             fan_available = bool(fan_states)
-            fan_on = bool(running)
+            fan_on = any(state.state == STATE_ON for state in fan_states)
             self.fan_on = fan_on
-            self.runtime = now - min(state.last_changed for state in running) if running else None
+            self._update_runtime(fan_states, now)
+            if self._pending is not None and fan_available and self._pending[0] == fan_on:
+                self._pending = None
 
             self.night_active = self._in_night_window(now.time())
             self._update_battery()
@@ -300,22 +326,67 @@ class SmartVentilationController:
             decision = self._decide(readings, fan_available, fan_on)
             previous_code = self.status_code
 
-            if decision.start_pause:
+            # Derselbe Befehl ist schon unterwegs: nicht erneut melden, Pause nicht verschieben
+            repeated = self._pending is not None and self._pending[0] == decision.turn
+            if decision.start_pause and not repeated:
                 self.pause_until = now + timedelta(minutes=int(self.config[CONF_PAUSE]))
                 self._save()
 
-            if decision.turn is not None and not await self._async_switch_fan(decision.turn):
-                decision = Decision("error", self._t("error"))
+            if decision.turn is None:
+                if fan_available:
+                    self._pending = None
+            elif not repeated or now - self._pending[1] >= SWITCH_RETRY:
+                if await self._async_switch_fan(decision.turn):
+                    self._pending = (decision.turn, now)
+                else:
+                    self._pending = None
+                    decision = Decision("error", self._t("error"))
 
             self.status_code = decision.code
             self.status = decision.status
 
             # Schaltvorgänge immer melden, reine Statusmeldungen nur beim Wechsel
-            if decision.message and (decision.turn is not None or decision.code != previous_code):
-                await self._async_notify(decision.event, decision.message)
+            if (
+                decision.message
+                and not repeated
+                and (decision.turn is not None or decision.code != previous_code)
+            ):
+                self._notify(decision.event, decision.message)
 
             for update_callback in list(self._listeners):
                 update_callback()
+
+    def _update_runtime(self, fan_states: list[State], now: datetime) -> None:
+        """Laufzeit ab dem ersten Einschalten; ein nicht erreichbarer Lüfter setzt sie nicht zurück."""
+        since = self.running_since
+        if running := [state.last_changed for state in fan_states if state.state == STATE_ON]:
+            since = min([*running, since] if since is not None else running)
+            self.runtime = now - since
+        else:
+            self.runtime = None
+            if fan_states:
+                since = None
+        if since != self.running_since:
+            self.running_since = since
+            self._save()
+
+    def _update_wall(self, r: Readings, now: datetime) -> None:
+        """Ausfall des Wandsensors: letzten Wert noch eine Weile verwenden, dann sperren."""
+        self.wall_missing = self.wall_expired = False
+        if not self.has_wall_sensor:
+            return
+        if r.wall_measured:
+            self._last_wall_temp = r.wall_temp
+            self._wall_seen = now
+            return
+        # Nach dem Start melden sich Sensoren oft erst später; auch dann läuft die Frist
+        if self._wall_seen is None:
+            self._wall_seen = now
+        self.wall_expired = now - self._wall_seen > WALL_HOLD
+        if self._last_wall_temp is not None and not self.wall_expired:
+            r.wall_temp = self._last_wall_temp
+        else:
+            self.wall_missing = True
 
     def _update_flags(self, r: Readings) -> None:
         if not r.valid:
@@ -328,6 +399,7 @@ class SmartVentilationController:
             r.difference > v[NUM_BUFFER_ON]
             and r.indoor_rh >= v[NUM_MIN_HUMIDITY]
             and not self.condensation_risk
+            and not self.wall_missing
         )
 
     def _decide(self, r: Readings, fan_available: bool, fan_on: bool) -> Decision:
@@ -377,7 +449,7 @@ class SmartVentilationController:
                 status = t(
                     "battery_low",
                     level=self.battery_level,
-                    release=min_battery + BATTERY_HYSTERESIS,
+                    release=self._battery_release,
                 )
                 if fan_on:
                     return Decision(
@@ -401,6 +473,19 @@ class SmartVentilationController:
         min_rh = v[NUM_MIN_HUMIDITY]
 
         if fan_on:
+            if self.wall_expired:
+                return Decision(
+                    "wall_unavailable",
+                    t("wall_unavailable"),
+                    turn=False,
+                    event=EVENT_OFF,
+                    message=t(
+                        "off_message",
+                        title=title,
+                        values=self._values_text(r),
+                        reason=t("reason_wall"),
+                    ),
+                )
             if r.indoor_rh < v[NUM_MIN_HUMIDITY_OFF]:
                 reason = t("reason_min_humidity")
             elif diff < v[NUM_BUFFER_OFF]:
@@ -422,6 +507,9 @@ class SmartVentilationController:
         if self.pause_until is not None:
             until = dt_util.as_local(self.pause_until)
             return Decision("pause", t("pause", until=f"{until:%H:%M}"))
+
+        if self.wall_missing:
+            return Decision("wall_unavailable", t("wall_unavailable"))
 
         if r.indoor_rh < min_rh:
             return Decision("min_humidity", t("min_humidity", min_rh=min_rh, rh=r.indoor_rh))
@@ -475,9 +563,10 @@ class SmartVentilationController:
         if not entity_id or (state := self.hass.states.get(entity_id)) is None:
             return None
         try:
-            return float(state.state)
+            value = float(state.state)
         except ValueError:
             return None
+        return value if math.isfinite(value) else None
 
     def _read_temperature(self, entity_id: str | None) -> float | None:
         value = self._read_float(entity_id)
@@ -486,7 +575,13 @@ class SmartVentilationController:
         unit = self.hass.states.get(entity_id).attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         if unit in (UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.KELVIN):
             value = TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS)
-        return value
+        low, high = TEMPERATURE_RANGE
+        return value if low <= value <= high else None
+
+    @property
+    def _battery_release(self) -> float:
+        """Ladezustand, ab dem nach einer Sperre wieder gelüftet wird; höchstens 100 %."""
+        return min(100.0, self.values[NUM_MIN_BATTERY] + BATTERY_HYSTERESIS)
 
     def _update_battery(self) -> None:
         """Ladezustand lesen; Sperre unter der Grenze, Freigabe erst ab Grenze + Hysterese."""
@@ -498,10 +593,9 @@ class SmartVentilationController:
         self.battery_level = value if value is not None and 0 <= value <= 100 else None
         if self.battery_level is None:
             return
-        min_battery = self.values[NUM_MIN_BATTERY]
-        if self.battery_level < min_battery:
+        if self.battery_level < self.values[NUM_MIN_BATTERY]:
             self.battery_blocked = True
-        elif self.battery_level >= min_battery + BATTERY_HYSTERESIS:
+        elif self.battery_level >= self._battery_release:
             self.battery_blocked = False
 
     def _read_humidity(self, entity_id: str | None) -> float | None:
@@ -573,25 +667,29 @@ class SmartVentilationController:
             return False
         return True
 
-    async def _async_notify(self, event: str | None, message: str) -> None:
+    @callback
+    def _notify(self, event: str | None, message: str) -> None:
+        """Im Hintergrund senden, damit ein hängender Dienst die Steuerung nicht aufhält."""
         if event not in self.config.get(CONF_NOTIFY_EVENTS, []):
             return
+        self.entry.async_create_background_task(
+            self.hass, self._async_send(message), f"{DOMAIN}_notify"
+        )
+
+    async def _async_send(self, message: str) -> None:
+        targets: list[tuple[str, dict[str, Any]]] = []
         if entities := self.config.get(CONF_NOTIFY_ENTITIES):
-            try:
-                await self.hass.services.async_call(
-                    "notify",
-                    "send_message",
-                    {ATTR_ENTITY_ID: entities, "message": message},
-                    blocking=True,
-                )
-            except HomeAssistantError as err:
-                _LOGGER.warning("Notification failed: %s", err)
+            targets.append(("send_message", {ATTR_ENTITY_ID: entities}))
         for service in self.config.get(CONF_NOTIFY_SERVICES, []):
-            service = service.removeprefix("notify.")
+            targets.append((service.removeprefix("notify."), {}))
+        for service, data in targets:
             try:
-                await self.hass.services.async_call(
-                    "notify", service, {"message": message}, blocking=True
-                )
+                async with asyncio.timeout(NOTIFY_TIMEOUT):
+                    await self.hass.services.async_call(
+                        "notify", service, {**data, "message": message}, blocking=True
+                    )
+            except TimeoutError:
+                _LOGGER.warning("Notification via notify.%s timed out", service)
             except HomeAssistantError as err:
                 _LOGGER.warning("Notification via notify.%s failed: %s", service, err)
 
@@ -605,4 +703,5 @@ class SmartVentilationController:
             "values": self.values,
             "automatic": self.automatic,
             "pause_until": self.pause_until.isoformat() if self.pause_until else None,
+            "running_since": self.running_since.isoformat() if self.running_since else None,
         }

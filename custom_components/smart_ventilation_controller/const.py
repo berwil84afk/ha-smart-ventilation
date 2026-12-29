@@ -27,6 +27,9 @@ POWER_SOURCES = [POWER_GRID, POWER_BATTERY]
 # Ladezustand in Prozentpunkten über der Grenze, ab dem nach einer Sperre wieder gelüftet wird
 BATTERY_HYSTERESIS = 5.0
 
+# Kennzeichen neuer Einrichtungen (ab 1.5.1): Ein- und Ausschalt-Feuchte starten mit Abstand
+CONF_HUMIDITY_HYSTERESIS = "humidity_hysteresis"
+
 # Optionen (entry.options)
 CONF_MAX_RUNTIME = "max_runtime"  # Minuten, 0 = unbegrenzt
 CONF_PAUSE = "pause_duration"  # Minuten
@@ -74,8 +77,9 @@ DEFAULT_VALUES = {
     NUM_BUFFER_OFF: 1.0,
     NUM_DEWPOINT_MARGIN: 2.0,
     NUM_MIN_HUMIDITY: 55.0,
+    NUM_MIN_HUMIDITY_OFF: 50.0,
     NUM_MIN_BATTERY: 20.0,
 }
-# Ohne gespeicherten Wert startet die Ausschalt-Feuchte gleich der Einschalt-Feuchte,
-# damit sich das Verhalten bestehender Installationen nicht ändert.
+# Einträge aus der Zeit vor 1.5.1 haben kein Kennzeichen CONF_HUMIDITY_HYSTERESIS: Dort startet die
+# Ausschalt-Feuchte ohne gespeicherten Wert weiter gleich der Einschalt-Feuchte.
 

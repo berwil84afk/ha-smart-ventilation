@@ -20,6 +20,7 @@ from .const import (
     CONF_ADDITIONAL_FANS,
     CONF_BATTERY_LEVEL,
     CONF_FAN,
+    CONF_HUMIDITY_HYSTERESIS,
     CONF_INDOOR_HUM,
     CONF_INDOOR_TEMP,
     CONF_MAX_RUNTIME,
@@ -126,7 +127,9 @@ class SmartVentilationConfigFlow(ConfigFlow, domain=DOMAIN):
                 title = user_input.pop(CONF_NAME)
                 power = {key: user_input.pop(key) for key in POWER_KEYS if key in user_input}
                 return self.async_create_entry(
-                    title=title, data=user_input, options={**DEFAULT_OPTIONS, **power}
+                    title=title,
+                    data={**user_input, CONF_HUMIDITY_HYSTERESIS: True},
+                    options={**DEFAULT_OPTIONS, **power},
                 )
 
         default_name = "Keller" if self.hass.config.language.startswith("de") else "Basement"
@@ -146,10 +149,16 @@ class SmartVentilationConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         entry = self._get_reconfigure_entry()
         if user_input is not None:
-            kept = {key: entry.data[key] for key in POWER_KEYS if key in entry.data}
-            return self.async_update_reload_and_abort(
+            kept = {
+                key: entry.data[key]
+                for key in (*POWER_KEYS, CONF_HUMIDITY_HYSTERESIS)
+                if key in entry.data
+            }
+            # Neu geladen wird über den Update-Listener des Eintrags
+            self.hass.config_entries.async_update_entry(
                 entry, unique_id=user_input[CONF_FAN], data={**kept, **user_input}
             )
+            return self.async_abort(reason="reconfigure_successful")
 
         return self.async_show_form(
             step_id="reconfigure",

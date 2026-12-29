@@ -137,6 +137,7 @@ const STATUS_COLORS = {
   pause: "#8AB4F8",
   disabled: "#9AA0A6",
   condensation: "#F2A33A",
+  wall_unavailable: "#F2A33A",
   battery_low: "#F2A33A",
   battery_unknown: "#F2A33A",
 };

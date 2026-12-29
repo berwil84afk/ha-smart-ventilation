@@ -57,7 +57,7 @@ The Smart ventilation controller does exactly this calculation around the clock 
 - **Switches by absolute humidity:** The fan only runs when the indoor air holds noticeably more water than the outdoor air. Separate turn-on and turn-off thresholds (hysteresis) keep the fan from cycling on and off.
 - **Prevents condensation:** If the outdoor dew point is too close to the wall temperature, the fan stays off. Without a wall sensor, the indoor temperature is used as an approximation.
 - **Ventilates only when needed:** It only starts above an adjustable indoor humidity and stops below a second, lower one (hysteresis), even if the outdoor air is drier.
-- **Protects fan and room:** After a maximum continuous runtime, a forced pause follows. The pause survives a Home Assistant restart.
+- **Protects fan and room:** After a maximum continuous runtime, a forced pause follows. Runtime and pause survive a Home Assistant restart.
 - **Optional quiet hours:** The fan stays off during a time window of your choice, also across midnight.
 - **Multiple fans:** Optionally add more fans, e.g. for supply and exhaust air. They are always switched together with the main fan.
 - **Battery operation:** If the fan runs on a battery or power station, the controller watches the battery level and stops turning the fan on below an adjustable limit.
@@ -120,8 +120,8 @@ The thresholds are entities of the device and can be changed on the dashboard at
 | Turn-off buffer | 1.0 g/m³ | If the difference drops below this, the fan turns off again |
 | Dew point safety margin | 2 °C | How far the outdoor dew point must stay below the wall temperature |
 | Turn-on indoor humidity | 55 % | The fan only turns on at or above this value (formerly "Minimum indoor humidity") |
-| Turn-off indoor humidity | = turn-on value | A running fan turns off below this value; set it lower for a hysteresis, e.g. 65 % on / 60 % off |
-| Minimum battery level | 20 % | Battery only: below this, the fan is not turned on and a running fan is turned off; released again at limit + 5 % |
+| Turn-off indoor humidity | 50 % | A running fan turns off below this value. Setups from before v1.5.1 keep their previous value |
+| Minimum battery level | 20 % | Battery only: below this, the fan is not turned on and a running fan is turned off; released again at limit + 5 %, at most 100 % |
 
 ### Options (via "Configure")
 
@@ -163,7 +163,7 @@ Entity names follow the Home Assistant language (English or German). Example for
 | `binary_sensor.basement_battery_level_too_low` | Battery only: on while the battery level blocks ventilation |
 | `number.basement_…` | The thresholds (see above); "Minimum battery level" for battery only |
 
-Thresholds, automatic mode and a running pause are kept across restarts.
+Thresholds, automatic mode, the runtime and a running pause are kept across restarts.
 
 Status texts and notification messages follow the Home Assistant language as well: German for German installations, English for all others. The `code` attribute of the status sensor is language-independent.
 
@@ -187,18 +187,24 @@ The integration evaluates on every sensor change and additionally once a minute,
 2. **Quiet hours active** → fan off, do not turn on.
 3. **Maximum runtime reached** → fan off, start forced pause.
 4. **Battery only:**
-   - Battery level below the limit → fan off, do not turn on. Released again only at limit + 5 %, so the fan does not keep cycling.
+   - Battery level below the limit → fan off, do not turn on. Released again only at limit + 5 % (at most 100 %), so the fan does not keep cycling.
    - Battery level unknown → do not turn on; a running fan is controlled as usual.
-5. **Readings invalid** → do not switch.
+5. **Readings invalid** (including temperatures outside −50 to 80 °C) → do not switch.
 6. **Fan running** → turn off as soon as
    - indoor humidity drops below the turn-off humidity, **or**
    - the difference drops below the turn-off buffer, **or**
-   - the outdoor dew point reaches the wall temperature.
+   - the outdoor dew point reaches the wall temperature, **or**
+   - a configured wall sensor has failed for more than 30 minutes.
 7. **Fan off** → turn on if
    - no forced pause is active, **and**
+   - a configured wall sensor provides a value, **and**
    - indoor humidity is at least the turn-on humidity, **and**
    - the difference is greater than the turn-on buffer, **and**
    - the outdoor dew point is at least the safety margin below the wall temperature.
+
+If the wall sensor fails, its last value is used for up to 30 minutes, because walls change temperature slowly.
+
+If the fan does not report its new state, the command is repeated after one minute at the earliest.
 
 Absolute humidity and dew point are calculated with the Magnus formula. Temperatures in °F or K are converted automatically.
 
@@ -273,11 +279,11 @@ actions:
       message: "🌙 Basement ventilation paused for quiet hours."
 ```
 
-Possible codes: `running`, `off`, `pause`, `night`, `difference_low`, `min_humidity`, `condensation`, `invalid`, `disabled`, `fan_unavailable`, `battery_low`, `battery_unknown`, `error`.
+Possible codes: `running`, `off`, `pause`, `night`, `difference_low`, `min_humidity`, `condensation`, `wall_unavailable`, `invalid`, `disabled`, `fan_unavailable`, `battery_low`, `battery_unknown`, `error`.
 
 ## Icon
 
-The integration's own icon is shown from Home Assistant **2026.3**, with a light variant in dark mode. Older versions show a placeholder icon; functionality is not affected.
+The integration's own icon is shown from Home Assistant **2026.3**. Older versions show a placeholder icon; functionality is not affected.
 
 ## Issues and ideas
 

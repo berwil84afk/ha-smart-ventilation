@@ -57,7 +57,7 @@ Genau diese Rechnung übernimmt der Smart ventilation controller, rund um die Uh
 - **Schaltet nach absoluter Feuchte:** Der Lüfter läuft nur, wenn die Raumluft spürbar mehr Wasser enthält als die Außenluft. Ein- und Ausschaltschwelle sind getrennt (Hysterese), damit der Lüfter nicht ständig an und aus geht.
 - **Schützt vor Kondenswasser:** Liegt der Taupunkt der Außenluft zu nah an der Wandtemperatur, bleibt der Lüfter aus. Ohne eigenen Wandsensor wird die Raumtemperatur als Näherung verwendet.
 - **Lüftet nur bei Bedarf:** Eingeschaltet wird erst ab einer einstellbaren Feuchte im Raum, ausgeschaltet unter einer zweiten, niedrigeren Grenze (Hysterese), auch wenn die Außenluft trockener wäre.
-- **Schont Lüfter und Raum:** Nach einer maximalen Laufzeit am Stück folgt eine Zwangspause. Die Pause übersteht auch einen Neustart von Home Assistant.
+- **Schont Lüfter und Raum:** Nach einer maximalen Laufzeit am Stück folgt eine Zwangspause. Laufzeit und Pause überstehen auch einen Neustart von Home Assistant.
 - **Optionale Nachtruhe:** In einem frei wählbaren Zeitfenster, auch über Mitternacht, bleibt der Lüfter aus.
 - **Mehrere Lüfter:** Optional lassen sich weitere Lüfter hinzufügen, z. B. für Zu- und Abluft. Sie werden immer gemeinsam mit dem Hauptlüfter geschaltet.
 - **Batteriebetrieb:** Läuft der Lüfter an einem Akku oder einer Powerstation, achtet die Steuerung auf den Ladezustand und schaltet unterhalb einer einstellbaren Grenze nicht mehr ein.
@@ -120,8 +120,8 @@ Die Schwellwerte sind eigene Entitäten des Geräts und lassen sich jederzeit im
 | Ausschalt-Puffer | 1,0 g/m³ | Fällt die Differenz darunter, schaltet der Lüfter wieder aus |
 | Taupunkt-Sicherheitsabstand | 2 °C | So weit muss der Taupunkt außen unter der Wandtemperatur liegen |
 | Einschalt-Feuchte innen | 55 % | Erst ab diesem Wert wird eingeschaltet (früher „Mindestfeuchte innen“) |
-| Ausschalt-Feuchte innen | = Einschalt-Wert | Darunter wird ein laufender Lüfter ausgeschaltet; niedriger einstellen für eine Hysterese, z. B. 65 % ein / 60 % aus |
-| Mindest-Ladezustand | 20 % | Nur bei Batterie: darunter wird nicht eingeschaltet und ein laufender Lüfter ausgeschaltet; wieder frei ab Grenze + 5 % |
+| Ausschalt-Feuchte innen | 50 % | Darunter wird ein laufender Lüfter ausgeschaltet. Einrichtungen aus der Zeit vor v1.5.1 behalten ihren bisherigen Wert |
+| Mindest-Ladezustand | 20 % | Nur bei Batterie: darunter wird nicht eingeschaltet und ein laufender Lüfter ausgeschaltet; wieder frei ab Grenze + 5 %, höchstens 100 % |
 
 ### Optionen (über „Konfigurieren“)
 
@@ -163,7 +163,7 @@ Die Namen der Entitäten folgen der Sprache von Home Assistant (Deutsch oder Eng
 | `binary_sensor.keller_ladezustand_zu_niedrig` | Nur bei Batterie: an, solange der Ladezustand das Lüften sperrt |
 | `number.keller_…` | Die Schwellwerte (siehe oben); „Mindest-Ladezustand“ nur bei Batterie |
 
-Schwellwerte, Automatik-Status und eine laufende Pause bleiben über Neustarts erhalten.
+Schwellwerte, Automatik-Status, Laufzeit und eine laufende Pause bleiben über Neustarts erhalten.
 
 Auch Statustexte und Benachrichtigungen folgen der Sprache von Home Assistant: Deutsch bei deutscher Installation, sonst Englisch. Das Attribut `code` des Status-Sensors ist sprachunabhängig.
 
@@ -187,18 +187,24 @@ Die Integration wertet bei jeder Änderung der Sensoren und zusätzlich jede Min
 2. **Nachtruhe aktiv** → Lüfter aus und nicht einschalten.
 3. **Maximale Laufzeit erreicht** → Lüfter aus, Zwangspause starten.
 4. **Nur bei Batterie:**
-   - Ladezustand unter der Grenze → Lüfter aus und nicht einschalten. Freigabe erst wieder ab Grenze + 5 %, damit der Lüfter nicht ständig an- und ausgeht.
+   - Ladezustand unter der Grenze → Lüfter aus und nicht einschalten. Freigabe erst wieder ab Grenze + 5 % (höchstens 100 %), damit der Lüfter nicht ständig an- und ausgeht.
    - Ladezustand unbekannt → nicht einschalten; ein laufender Lüfter wird normal weitergesteuert.
-5. **Messwerte ungültig** → nichts schalten.
+5. **Messwerte ungültig** (auch Temperaturen außerhalb von −50 bis 80 °C) → nichts schalten.
 6. **Lüfter läuft** → ausschalten, sobald
    - die Feuchte innen unter die Ausschalt-Feuchte fällt, **oder**
    - die Differenz unter den Ausschalt-Puffer fällt, **oder**
-   - der Taupunkt außen die Wandtemperatur erreicht.
+   - der Taupunkt außen die Wandtemperatur erreicht, **oder**
+   - ein eingerichteter Wandsensor länger als 30 Minuten ausgefallen ist.
 7. **Lüfter steht** → einschalten, wenn
    - keine Zwangspause läuft, **und**
+   - ein eingerichteter Wandsensor einen Wert liefert, **und**
    - die Feuchte innen mindestens der Einschalt-Feuchte entspricht, **und**
    - die Differenz größer als der Einschalt-Puffer ist, **und**
    - der Taupunkt außen mindestens um den Sicherheitsabstand unter der Wandtemperatur liegt.
+
+Fällt der Wandsensor aus, gilt sein letzter Wert noch bis zu 30 Minuten, weil Wände ihre Temperatur nur langsam ändern.
+
+Meldet der Lüfter den neuen Zustand nicht, wird der Befehl frühestens nach einer Minute wiederholt.
 
 Die absolute Feuchte und der Taupunkt werden mit der Magnus-Formel berechnet. Temperaturen in °F oder K werden automatisch umgerechnet.
 
@@ -273,11 +279,11 @@ actions:
       message: "🌙 Kellerlüftung pausiert für die Nachtruhe."
 ```
 
-Mögliche Codes: `running`, `off`, `pause`, `night`, `difference_low`, `min_humidity`, `condensation`, `invalid`, `disabled`, `fan_unavailable`, `battery_low`, `battery_unknown`, `error`.
+Mögliche Codes: `running`, `off`, `pause`, `night`, `difference_low`, `min_humidity`, `condensation`, `wall_unavailable`, `invalid`, `disabled`, `fan_unavailable`, `battery_low`, `battery_unknown`, `error`.
 
 ## Icon
 
-Das eigene Integrations-Icon wird ab Home Assistant **2026.3** angezeigt, im dunklen Design in einer hellen Variante. Ältere Versionen zeigen ein Platzhalter-Icon; die Funktion ist davon nicht betroffen.
+Das eigene Integrations-Icon wird ab Home Assistant **2026.3** angezeigt. Ältere Versionen zeigen ein Platzhalter-Icon; die Funktion ist davon nicht betroffen.
 
 ## Fehler und Wünsche
 
